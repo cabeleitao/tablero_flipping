@@ -713,6 +713,18 @@
     atras.onclick = onAtras || null;
     document.getElementById('modal-gastos').classList.add('show');
   }
+
+  // Escape: vuelve un nivel atrás en el cuadro abierto o lo cierra.
+  document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Escape') return;
+    const abiertos = document.querySelectorAll('.modal-overlay.show');
+    if (!abiertos.length) return;
+    const ov = abiertos[abiertos.length - 1];
+    const atras = ov.querySelector('[id$="-atras"]');
+    if (atras && atras.style.display !== 'none' && atras.onclick) { atras.click(); return; }
+    ov.classList.remove('show');
+  });
+
   document.getElementById('btn-cerrar-modal-gastos').addEventListener('click', function() {
     document.getElementById('modal-gastos').classList.remove('show');
   });

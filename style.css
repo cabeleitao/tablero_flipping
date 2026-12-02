@@ -146,6 +146,11 @@ button[type=submit]:disabled { background: #c7c5bf; box-shadow: none; cursor: de
 .modal {
   background: #fff; border-radius: var(--radius); padding: 26px; max-width: 380px; width: 100%;
   box-shadow: 0 20px 50px rgba(0,0,0,0.3);
+  max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow-y: auto;
+}
+/* El botón Cerrar queda siempre visible abajo, aunque el contenido sea largo. */
+.modal #btn-cerrar-modal, .modal #btn-cerrar-modal-gastos {
+  position: sticky; bottom: -26px; box-shadow: 0 -10px 12px -6px #fff; margin-bottom: -2px;
 }
 .modal .warn-icon {
   width: 40px; height: 40px; border-radius: 50%; background: var(--danger-soft); color: var(--danger);

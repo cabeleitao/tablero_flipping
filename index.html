@@ -544,6 +544,7 @@
         '<label for="mov-nota">Nota</label>' +
         '<input type="text" id="mov-nota">' +
         '<button type="button" id="btn-guardar-movimiento" style="width:100%;margin-top:16px;padding:13px;background:var(--accent);color:#fff;border:none;border-radius:9px;font-size:14px;cursor:pointer;font-weight:600">Guardar</button>' +
+        '<button type="button" id="btn-cancelar-movimiento" class="btn secondary" style="width:100%;margin-top:8px;justify-content:center">Cancelar</button>' +
         '<div id="msg-movimiento" style="margin-top:8px;font-size:13px"></div>' +
       '</div>';
     if (Math.abs(saldo) < 0.01) {
@@ -557,6 +558,11 @@
       this.style.display = 'none';
     });
 
+    document.getElementById('btn-cancelar-movimiento').addEventListener('click', function() {
+      document.getElementById('campos-movimiento').style.display = 'none';
+      document.getElementById('btn-mostrar-form-movimiento').style.display = 'block';
+      document.getElementById('msg-movimiento').textContent = '';
+    });
     document.getElementById('btn-guardar-movimiento').addEventListener('click', function() {
       const msg = document.getElementById('msg-movimiento');
       const monto = parseFloat(document.getElementById('mov-monto').value) || 0;
@@ -573,7 +579,7 @@
       };
       if (!fields.fecha) { msg.textContent = 'Completá la fecha.'; msg.className = 'err'; return; }
       controlarCambioCuenta(actor, null, [fields]).then(function(error) {
-        if (error) { msg.textContent = error; msg.className = 'err'; return; }
+        if (error) { msg.textContent = error; msg.className = 'err'; msg.scrollIntoView({ block: 'nearest' }); return; }
         return sbInsert('movimientos', fields).then(function(data) {
           if (data.ok) { window.location.reload(); }
           else { msg.textContent = 'Error al guardar.'; msg.className = 'err'; }
@@ -642,6 +648,18 @@
   document.getElementById('btn-cerrar-modal').addEventListener('click', function() {
     document.getElementById('modal-detalle').classList.remove('show');
   });
+
+  // Escape: vuelve un nivel atrás en el cuadro abierto o lo cierra.
+  document.addEventListener('keydown', function(e) {
+    if (e.key !== 'Escape') return;
+    const abiertos = document.querySelectorAll('.modal-overlay.show');
+    if (!abiertos.length) return;
+    const ov = abiertos[abiertos.length - 1];
+    const atras = ov.querySelector('[id$="-atras"]');
+    if (atras && atras.style.display !== 'none' && atras.onclick) { atras.click(); return; }
+    ov.classList.remove('show');
+  });
+
   document.getElementById('modal-detalle').addEventListener('click', function(e) {
     if (e.target === this) this.classList.remove('show');
   });

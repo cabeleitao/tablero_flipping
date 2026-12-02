@@ -101,22 +101,44 @@
   // por debajo de lo que ya estaba (los negativos históricos preexistentes no se empeoran).
   //  - aporte a proyecto: tiene que haber fondos A LA FECHA del aporte
   //  - eliminar/bajar un aporte externo o devolución: no se puede si esos fondos ya se aplicaron a un proyecto o retiro
-  function validarCambioCuenta(movsActor, quitarId, agregar) {
-    var antes = movsActor || [];
-    var despues = antes.filter(function (m) { return !(quitarId && m.mov_id === quitarId); }).concat(agregar || []);
+  function dma(f) { return f ? String(f).slice(0, 10).split('-').reverse().join('/') : 'sin fecha'; }
+  function plata(n) { return (n < 0 ? '-$' : '$') + Math.abs(Math.round(n)).toLocaleString('es-AR'); }
+
+  // Primera violación (o null) de un cambio, comparando la cuenta antes y después, fecha por fecha.
+  function primeraViolacion(antes, despues) {
     var fechas = {};
     antes.concat(despues).forEach(function (m) { fechas[m.fecha ? String(m.fecha).slice(0, 10) : ''] = 1; });
     var lista = Object.keys(fechas).sort();
     for (var i = 0; i < lista.length; i++) {
-      var d = lista[i];
-      var a = saldoAlCierreDe(antes, d), b = saldoAlCierreDe(despues, d);
-      if (b < -TOL && b < a - TOL) {
-        return { ok: false, fecha: d, saldoDespues: b,
-          error: 'La cuenta quedaría en ' + b.toFixed(2) + (d ? ' al ' + d.split('-').reverse().join('/') : '') +
-                 ': esos fondos ya están aplicados a un proyecto o retiro (o no alcanzan a esa fecha).' };
-      }
+      var d = lista[i], a = saldoAlCierreDe(antes, d), b = saldoAlCierreDe(despues, d);
+      if (b < -TOL && b < a - TOL) return { fecha: d, antes: a, despues: b, lista: lista };
     }
-    return { ok: true };
+    return null;
+  }
+
+  function validarCambioCuenta(movsActor, quitarId, agregar) {
+    var antes = movsActor || [];
+    agregar = agregar || [];
+    var despues = antes.filter(function (m) { return !(quitarId && m.mov_id === quitarId); }).concat(agregar);
+    var v = primeraViolacion(antes, despues);
+    if (!v) return { ok: true };
+    var error;
+    if (agregar.length && !quitarId) {
+      // Movimiento nuevo: explicar qué falta a esa fecha y desde cuándo alcanza.
+      error = 'Al ' + dma(v.fecha) + ' la cuenta tiene ' + plata(v.antes) + ' disponibles y este movimiento la dejaría en ' + plata(v.despues) + '.';
+      if (agregar.length === 1) {
+        var cands = v.lista.filter(function (d) { return d > v.fecha; });
+        for (var i = 0; i < cands.length; i++) {
+          var prueba = Object.assign({}, agregar[0], { fecha: cands[i] });
+          if (!primeraViolacion(antes, antes.concat([prueba]))) { error += ' Alcanza a partir del ' + dma(cands[i]) + '.'; break; }
+        }
+      }
+    } else if (agregar.length) {
+      error = 'Con este cambio la cuenta quedaría en ' + plata(v.despues) + ' al ' + dma(v.fecha) + '. Revisá el monto o la fecha.';
+    } else {
+      error = 'Esos fondos ya se aplicaron a un proyecto o retiro: la cuenta quedaría en ' + plata(v.despues) + ' al ' + dma(v.fecha) + '.';
+    }
+    return { ok: false, fecha: v.fecha, saldoDespues: v.despues, error: error };
   }
 
   // Un movimiento sin fecha se considera anterior al marcador de cierre (nunca "post-cierre" por error).
