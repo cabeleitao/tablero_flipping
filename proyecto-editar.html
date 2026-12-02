@@ -418,15 +418,24 @@
     const tabla = payload.sheet ? payload.sheet.toLowerCase() : null;
 
     if (payload.modo === 'eliminar_proyecto') {
-      return fetch(SUPABASE_URL + '/proyectos?id_proyecto=eq.' + encodeURIComponent(payload.id_proyecto), {
-        method: 'DELETE', headers: sbHeaders({ Prefer: 'return=minimal' })
-      }).then(sbResult);
+      // Sólo se elimina un proyecto vacío: sin gastos, sin movimientos de fondos y sin venta.
+      const q = 'select=id_proyecto&id_proyecto=eq.' + encodeURIComponent(payload.id_proyecto);
+      return Promise.all([sbGet('ejecucion', q), sbGet('movimientos', q), sbGet('cierre_venta', q)]).then(function(r) {
+        const bloqueo = Finanzas.bloqueoEliminarProyecto({ gastos: (r[0] || []).length, movimientos: (r[1] || []).length, venta: (r[2] || []).length });
+        if (bloqueo) return { ok: false, error: bloqueo };
+        return fetch(SUPABASE_URL + '/proyectos?id_proyecto=eq.' + encodeURIComponent(payload.id_proyecto), {
+          method: 'DELETE', headers: sbHeaders({ Prefer: 'return=minimal' })
+        }).then(sbResult);
+      });
     }
 
     if (payload.modo === 'eliminar_actor') {
-      return fetch(SUPABASE_URL + '/movimientos?actor=eq.' + encodeURIComponent(payload.actor), {
-        method: 'DELETE', headers: sbHeaders({ Prefer: 'return=minimal' })
-      }).then(sbResult);
+      // Un socio, inversor o préstamo con movimientos no se elimina.
+      return sbGet('movimientos', 'select=tipo_movimiento,id_proyecto&actor=eq.' + encodeURIComponent(payload.actor)).then(function(movs) {
+        const bloqueo = Finanzas.bloqueoEliminarActor(payload.actor, movs || []);
+        if (bloqueo) return { ok: false, error: bloqueo };
+        return { ok: true };
+      });
     }
 
     if (payload.modo === 'eliminar_fila') {
@@ -545,6 +554,8 @@
       const movDespues = fechaMarcador ? mov.filter(function(m) { return Finanzas.esPostMarcador(m.fecha, fechaMarcador); }) : [];
       movimientosActual = movAntes;
       movimientosPost = movDespues;
+      recuperoCompletadoActual = recuperoCompletado;
+      fechaMarcadorActual = fechaMarcador;
       renderHistFinanciamiento(movAntes, recuperoCompletado);
 
       const financiado = Finanzas.netoFinanciado(movAntes);
@@ -811,7 +822,12 @@
     });
     document.querySelectorAll('.eliminar-gasto').forEach(function(btn) {
       btn.addEventListener('click', function() {
+        const gBorrar = gastos.find(function(x) { return x.gasto_id === btn.dataset.gastoid; });
+        const bloqueoG = gBorrar ? Finanzas.bloqueoGastoCerrado(recuperoCompletadoActual, [gBorrar.fecha], fechaMarcadorActual) : null;
+        if (bloqueoG) { alert(bloqueoG); return; }
         if (!confirm('¿Eliminar este gasto? No se puede deshacer.')) return;
+        const avisoG = (gBorrar && esGastoNecesario(gBorrar) && !recuperoCompletadoActual) ? avisoSobrefinanciado(ejecucionActualNecesario - (parseFloat(gBorrar.monto) || 0)) : null;
+        if (avisoG && !confirm(avisoG)) return;
         postFila({ modo: 'eliminar_fila', sheet: 'Ejecucion', campo: 'gasto_id', valor: btn.dataset.gastoid })
           .then(function(data) {
             if (data.ok) { document.getElementById('modal-gastos').classList.remove('show'); cargarDetalle(); }
@@ -896,6 +912,14 @@
 
     document.getElementById('btn-guardar-gasto').addEventListener('click', function() {
       const msg = document.getElementById('msg-editar-gasto');
+      const nuevoG = { rubro: document.getElementById('ed-gasto-rubro').value, monto: document.getElementById('ed-gasto-monto').value, fecha: document.getElementById('ed-gasto-fecha').value };
+      const bloqueoE = Finanzas.bloqueoGastoCerrado(recuperoCompletadoActual, [g.fecha, nuevoG.fecha], fechaMarcadorActual);
+      if (bloqueoE) { msg.textContent = bloqueoE; msg.className = 'err'; return; }
+      if (!recuperoCompletadoActual) {
+        const necNuevo = ejecucionActualNecesario - (esGastoNecesario(g) ? (parseFloat(g.monto) || 0) : 0) + (esGastoNecesario(nuevoG) ? (parseFloat(nuevoG.monto) || 0) : 0);
+        const avisoE = avisoSobrefinanciado(necNuevo);
+        if (avisoE && !confirm(avisoE)) return;
+      }
       postFila({
         modo: 'actualizar_por_campo',
         sheet: 'Ejecucion',
@@ -1219,6 +1243,15 @@
 
   let formModoActual = 'aporte_proyecto';
   let ejecucionActualNecesario = 0;
+  let recuperoCompletadoActual = false;
+  let fechaMarcadorActual = null;
+
+  // Aviso (no bloqueo) si un cambio en los gastos deja el proyecto financiado de más.
+  function avisoSobrefinanciado(necesarioNuevo) {
+    const est = Finanzas.estadoFinanciamiento(Finanzas.netoFinanciado(movimientosActual), necesarioNuevo);
+    return est.estado === 'sobra' ? 'Con este cambio el proyecto queda financiado de más por ' + fmt(est.dif) + ' (falta registrar una devolución). ¿Continuar igual?' : null;
+  }
+  function esGastoNecesario(g) { return g.rubro === 'compra' || g.rubro === 'remodelacion'; }
 
   function abrirFormFinanciamiento(modo, titulo) {
     document.getElementById('f-financiamiento').reset();
@@ -1563,7 +1596,7 @@
     btn.textContent = 'Eliminando…';
     postFila({ modo: 'eliminar_proyecto', id_proyecto: idProyecto }).then(function(data) {
       if (data.ok) { window.location.href = 'index.html'; }
-      else { alert('Error al eliminar: ' + data.error); btn.disabled = false; btn.textContent = 'Sí, eliminar'; }
+      else { document.getElementById('modal-eliminar').classList.remove('show'); alert(data.error); btn.disabled = false; btn.textContent = 'Sí, eliminar'; }
     }).catch(function() { alert('No se pudo conectar.'); btn.disabled = false; btn.textContent = 'Sí, eliminar'; });
   });
 </script>

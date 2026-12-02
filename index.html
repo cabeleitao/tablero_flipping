@@ -590,10 +590,14 @@
     const btnEliminar = document.getElementById('btn-eliminar-actor');
     if (btnEliminar) {
       btnEliminar.addEventListener('click', function() {
-        if (!confirm('¿Eliminar a ' + actor + '? Se van a borrar todos sus movimientos. No se puede deshacer.')) return;
-        sbDelete('movimientos', 'actor=eq.' + encodeURIComponent(actor)).then(function(data) {
-          if (data.ok) { window.location.reload(); }
-          else { alert('Error al eliminar.'); }
+        sbGet('movimientos', 'select=tipo_movimiento,id_proyecto&actor=eq.' + encodeURIComponent(actor)).then(function(movs) {
+          const bloqueo = Finanzas.bloqueoEliminarActor(actor, movs || []);
+          if (bloqueo) { alert(bloqueo); return; }
+          if (!confirm('¿Eliminar a ' + actor + '? No se puede deshacer.')) return;
+          return sbDelete('movimientos', 'actor=eq.' + encodeURIComponent(actor)).then(function(data) {
+            if (data.ok) { window.location.reload(); }
+            else { alert('Error al eliminar.'); }
+          });
         }).catch(function() { alert('No se pudo conectar.'); });
       });
     }

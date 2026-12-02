@@ -141,6 +141,40 @@
     return { ok: false, fecha: v.fecha, saldoDespues: v.despues, error: error };
   }
 
+
+  function plural(n, uno, varios) { return n + ' ' + (n === 1 ? uno : varios); }
+
+  // Un proyecto sólo se puede eliminar si está vacío (sin gastos, fondos ni venta).
+  function bloqueoEliminarProyecto(c) {
+    var partes = [];
+    if (c.gastos) partes.push(plural(c.gastos, 'gasto', 'gastos'));
+    if (c.movimientos) partes.push(plural(c.movimientos, 'movimiento de fondos', 'movimientos de fondos'));
+    if (c.venta) partes.push('una venta cargada');
+    if (!partes.length) return null;
+    return 'No se puede eliminar el proyecto: tiene ' + partes.join(', ') + '. Eliminá primero esos registros, uno por uno y con sus controles, para no perder el rastro contable.';
+  }
+
+  // Un socio, inversor o préstamo sólo se puede eliminar sin movimientos.
+  function bloqueoEliminarActor(actor, movs) {
+    movs = movs || [];
+    if (!movs.length) return null;
+    var enProyectos = movs.filter(function (m) { return m.id_proyecto; }).length;
+    var externos = movs.filter(function (m) { return !m.id_proyecto && m.tipo_movimiento === 'aporte_externo'; }).length;
+    var retiros = movs.filter(function (m) { return !m.id_proyecto && m.tipo_movimiento === 'retiro'; }).length;
+    var partes = [];
+    if (externos) partes.push(plural(externos, 'aporte externo', 'aportes externos'));
+    if (retiros) partes.push(plural(retiros, 'retiro', 'retiros'));
+    if (enProyectos) partes.push(plural(enProyectos, 'movimiento en proyectos', 'movimientos en proyectos'));
+    return 'No se puede eliminar a ' + actor + ': tiene ' + plural(movs.length, 'movimiento', 'movimientos') + ' (' + partes.join(', ') + '). Eliminá primero sus movimientos.';
+  }
+
+  // Con el recupero ya hecho, los gastos anteriores a ese cierre no se tocan (están dentro del reparto).
+  function bloqueoGastoCerrado(recuperoCompletado, fechasGasto, marcador) {
+    if (!recuperoCompletado || !marcador) return null;
+    var cerrado = (fechasGasto || []).some(function (f) { return !f || String(f).slice(0, 10) <= String(marcador).slice(0, 10); });
+    return cerrado ? 'No se puede modificar este gasto: es anterior al cierre (' + dma(marcador) + ') y el recupero ya se repartió. Si hay que corregirlo, eliminá primero los movimientos de recupero.' : null;
+  }
+
   // Un movimiento sin fecha se considera anterior al marcador de cierre (nunca "post-cierre" por error).
   function esPostMarcador(fecha, marcador) {
     return !!(marcador && fecha && String(fecha) > String(marcador));
@@ -150,7 +184,7 @@
     TOL: TOL, signoCuentaCorriente: signoCuentaCorriente, signoProyecto: signoProyecto,
     saldoPorActor: saldoPorActor, netoPorActorEnProyecto: netoPorActorEnProyecto, netoFinanciado: netoFinanciado,
     validarRefinanciacion: validarRefinanciacion, estadoFinanciamiento: estadoFinanciamiento,
-    controles: controles, validarCambioCuenta: validarCambioCuenta, saldoAlCierreDe: saldoAlCierreDe, esPostMarcador: esPostMarcador
+    controles: controles, bloqueoEliminarProyecto: bloqueoEliminarProyecto, bloqueoEliminarActor: bloqueoEliminarActor, bloqueoGastoCerrado: bloqueoGastoCerrado, validarCambioCuenta: validarCambioCuenta, saldoAlCierreDe: saldoAlCierreDe, esPostMarcador: esPostMarcador
   };
   if (typeof module !== 'undefined') module.exports = root.Finanzas;
 })(typeof window !== 'undefined' ? window : globalThis);
