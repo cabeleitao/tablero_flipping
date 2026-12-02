@@ -85,6 +85,40 @@
     return out;
   }
 
+
+  // Saldo de la cuenta corriente al cierre de cada fecha (un movimiento sin fecha cuenta como el más antiguo).
+  function saldoAlCierreDe(movs, fecha) {
+    var t = 0;
+    (movs || []).forEach(function (m) {
+      var f = m.fecha ? String(m.fecha).slice(0, 10) : '';
+      if (f <= fecha) t += signoCuentaCorriente(m.tipo_movimiento) * num(m.monto);
+    });
+    return t;
+  }
+
+  // Controla un cambio sobre la cuenta corriente de UN actor: quitar un movimiento (por mov_id)
+  // y/o agregar movimientos nuevos. Falla si el cambio deja la cuenta en negativo en alguna fecha
+  // por debajo de lo que ya estaba (los negativos históricos preexistentes no se empeoran).
+  //  - aporte a proyecto: tiene que haber fondos A LA FECHA del aporte
+  //  - eliminar/bajar un aporte externo o devolución: no se puede si esos fondos ya se aplicaron a un proyecto o retiro
+  function validarCambioCuenta(movsActor, quitarId, agregar) {
+    var antes = movsActor || [];
+    var despues = antes.filter(function (m) { return !(quitarId && m.mov_id === quitarId); }).concat(agregar || []);
+    var fechas = {};
+    antes.concat(despues).forEach(function (m) { fechas[m.fecha ? String(m.fecha).slice(0, 10) : ''] = 1; });
+    var lista = Object.keys(fechas).sort();
+    for (var i = 0; i < lista.length; i++) {
+      var d = lista[i];
+      var a = saldoAlCierreDe(antes, d), b = saldoAlCierreDe(despues, d);
+      if (b < -TOL && b < a - TOL) {
+        return { ok: false, fecha: d, saldoDespues: b,
+          error: 'La cuenta quedaría en ' + b.toFixed(2) + (d ? ' al ' + d.split('-').reverse().join('/') : '') +
+                 ': esos fondos ya están aplicados a un proyecto o retiro (o no alcanzan a esa fecha).' };
+      }
+    }
+    return { ok: true };
+  }
+
   // Un movimiento sin fecha se considera anterior al marcador de cierre (nunca "post-cierre" por error).
   function esPostMarcador(fecha, marcador) {
     return !!(marcador && fecha && String(fecha) > String(marcador));
@@ -94,7 +128,7 @@
     TOL: TOL, signoCuentaCorriente: signoCuentaCorriente, signoProyecto: signoProyecto,
     saldoPorActor: saldoPorActor, netoPorActorEnProyecto: netoPorActorEnProyecto, netoFinanciado: netoFinanciado,
     validarRefinanciacion: validarRefinanciacion, estadoFinanciamiento: estadoFinanciamiento,
-    controles: controles, esPostMarcador: esPostMarcador
+    controles: controles, validarCambioCuenta: validarCambioCuenta, saldoAlCierreDe: saldoAlCierreDe, esPostMarcador: esPostMarcador
   };
   if (typeof module !== 'undefined') module.exports = root.Finanzas;
 })(typeof window !== 'undefined' ? window : globalThis);

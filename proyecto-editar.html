@@ -280,10 +280,18 @@
   const params = new URLSearchParams(window.location.search);
   const idProyecto = params.get('id');
   let actoresGlobal = [];
+  let movsGlobal = [];
+  // Doble control de cuenta corriente por actor y fecha. Devuelve texto de error o null.
+  function errorCambioCuenta(actor, quitarId, agregar) {
+    const propios = movsGlobal.filter(function(m) { return m.actor === actor; });
+    const r = Finanzas.validarCambioCuenta(propios, quitarId, agregar || []);
+    return r.ok ? null : actor + ': ' + r.error;
+  }
 
   function cargarActoresGlobal() {
-    return sbGet('movimientos', 'select=actor,tipo_actor,tipo_movimiento,monto')
+    return sbGet('movimientos', 'select=mov_id,actor,tipo_actor,tipo_movimiento,monto,fecha')
       .then(function(movs) {
+        movsGlobal = movs || [];
         const saldoPorActor = Finanzas.saldoPorActor(movs), tipoActorPorActor = {};
         (movs || []).forEach(function(m) { if (m.tipo_actor) tipoActorPorActor[m.actor] = m.tipo_actor; });
         actoresGlobal = Object.keys(saldoPorActor).filter(function(a) { return a; }).map(function(a) {
@@ -370,19 +378,27 @@
     e.preventDefault();
     const movId = this.dataset.movid;
     const msg = document.getElementById('msg-editar-financiamiento');
+    const camposEd = {
+      tipo_movimiento: document.getElementById('ed_tipo_movimiento').value,
+      tipo_actor: document.getElementById('ed_tipo_actor').value,
+      actor: document.getElementById('ed_actor').value,
+      monto: document.getElementById('ed_monto').value,
+      fecha: document.getElementById('ed_fecha').value,
+      nota: document.getElementById('ed_nota').value
+    };
+    if (!camposEd.fecha) { msg.textContent = 'Completá la fecha.'; msg.className = 'err'; return; }
+    const movOriginal = movsGlobal.find(function(m) { return m.mov_id === movId; });
+    // Se controla el actor original (al sacarle el movimiento) y el actor nuevo (al agregárselo).
+    let errEd = null;
+    if (movOriginal && movOriginal.actor !== camposEd.actor) errEd = errorCambioCuenta(movOriginal.actor, movId, []);
+    if (!errEd) errEd = errorCambioCuenta(camposEd.actor, movId, [{ tipo_movimiento: camposEd.tipo_movimiento, monto: camposEd.monto, fecha: camposEd.fecha }]);
+    if (errEd) { msg.textContent = errEd; msg.className = 'err'; return; }
     postFila({
       modo: 'actualizar_por_campo',
       sheet: 'Movimientos',
       campo: 'mov_id',
       valor: movId,
-      fields: {
-        tipo_movimiento: document.getElementById('ed_tipo_movimiento').value,
-        tipo_actor: document.getElementById('ed_tipo_actor').value,
-        actor: document.getElementById('ed_actor').value,
-        monto: document.getElementById('ed_monto').value,
-        fecha: document.getElementById('ed_fecha').value,
-        nota: document.getElementById('ed_nota').value
-      }
+      fields: camposEd
     }).then(function(data) {
       if (data.ok) { volverAlPanelConMensaje(msg, 'Guardado. Volviendo al panel…'); }
       else { msg.textContent = 'Error: ' + data.error; msg.className = 'err'; }
@@ -674,6 +690,9 @@
     });
     document.querySelectorAll('.eliminar-fin').forEach(function(btn) {
       btn.addEventListener('click', function() {
+        const movBorrar = movsGlobal.find(function(m) { return m.mov_id === btn.dataset.movid; });
+        const errBorrar = movBorrar ? errorCambioCuenta(movBorrar.actor, btn.dataset.movid, []) : null;
+        if (errBorrar) { alert('No se puede eliminar este movimiento. ' + errBorrar); return; }
         if (!confirm('¿Eliminar este movimiento? No se puede deshacer.')) return;
         postFila({ modo: 'eliminar_fila', sheet: 'Movimientos', campo: 'mov_id', valor: btn.dataset.movid })
           .then(function(data) {
@@ -1393,16 +1412,19 @@
       if (Math.abs(total - 100) > 0.5) return { error: 'El reparto entre socios tiene que sumar 100%.' };
       const fecha = formModoActual === 'devolucion_proyecto' ? document.getElementById('refi-fecha').value : document.getElementById('fecha_desembolso_propio').value;
 
+      if (!fecha) return { error: 'Completá la fecha: se controla que haya fondos a esa fecha.' };
+      const detalleErrores = [];
       const insuficientes = socios.filter(function(s) {
         const asignado = montoTotal * (parseFloat(s.pct) || 0) / 100;
-        return asignado > saldoDe(s.nombre) + 0.5;
+        if (asignado <= 0) return false;
+        const err = errorCambioCuenta(s.nombre, null, [{ tipo_movimiento: 'aporte_proyecto', monto: asignado, fecha: fecha }]);
+        if (err) detalleErrores.push(err);
+        return !!err;
       });
       if (insuficientes.length) {
         sociosConError = insuficientes.map(function(s) { return s.nombre; });
         renderSocios();
-        const nombres = insuficientes.map(function(s) { return s.nombre; }).join(' y ');
-        const verbo = insuficientes.length > 1 ? 'no tienen' : 'no tiene';
-        return { error: 'Fondos insuficientes: ' + nombres + ' ' + verbo + ' saldo suficiente. Realizá un aporte de capital desde la sección Financiación.' };
+        return { error: 'Fondos insuficientes a la fecha del aporte. ' + detalleErrores.join(' ') + ' Cargá antes el aporte de capital desde la sección Financiación.' };
       }
       sociosConError = [];
       const envios = socios.map(function(s) {
@@ -1427,8 +1449,10 @@
     const esNuevo = seleccion === '__nuevo__';
     const nombreActor = esNuevo ? document.getElementById('nombre_prestamista_inversor').value.trim() : seleccion;
     if (!nombreActor) return { error: 'Completá el nombre.' };
-    if (!esNuevo && tipo !== 'prestamo' && monto > saldoDe(nombreActor) + 0.5) {
-      return { error: 'Fondos insuficientes: ' + nombreActor + ' tiene ' + fmt(saldoDe(nombreActor)) + ' disponible. Realizá un aporte de capital desde la sección Financiación.' };
+    if (!esNuevo && tipo !== 'prestamo') {
+      if (!fecha) return { error: 'Completá la fecha: se controla que haya fondos a esa fecha.' };
+      const errT = errorCambioCuenta(nombreActor, null, [{ tipo_movimiento: 'aporte_proyecto', monto: monto, fecha: fecha }]);
+      if (errT) return { error: 'Fondos insuficientes a la fecha del aporte. ' + errT + ' Cargá antes el aporte de capital desde la sección Financiación.' };
     }
     const camposComunes = {
       tipo_actor: tipo,
